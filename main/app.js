@@ -81,6 +81,14 @@ const set = () => ({ id: id(), weight: '', reps: '', checked: false });
 const dateLabel = date => new Date(date).toLocaleString('ko-KR', {dateStyle:'medium',timeStyle:'short'});
 const dayKey = date => { const d = new Date(date); return [d.getFullYear(),d.getMonth(),d.getDate()].join('-'); };
 const duration = ms => { const s = Math.floor(Math.max(0,ms)/1000); const m = Math.floor(s/60); return (m >= 60 ? Math.floor(m/60)+':' : '') + String(m%60).padStart(2,'0') + ':' + String(s%60).padStart(2,'0'); };
+const localDate = value => {
+  const date = new Date(value);
+  return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
+};
+function recordDate(record) {
+  if (record.workoutDate) return new Date(record.workoutDate+'T12:00:00');
+  return new Date(record.manualEntry ? record.finishedAt : record.startedAt);
+}
 function recordElapsed(record) {
   const elapsed = record.elapsedMs ?? (Date.parse(record.finishedAt) - Date.parse(record.startedAt));
   return Number.isFinite(elapsed) ? Math.max(0, elapsed) : 0;
@@ -102,7 +110,7 @@ function cardioEntry(entry) {
 }
 const validMinutes = value => { const minutes = parseMinutes(value); return minutes > 0 && minutes <= 1440; };
 const number = x => parseMinutes(x).toLocaleString('ko-KR',{maximumFractionDigits:2});
-const sorted = () => [...state.workouts].sort((a,b)=>new Date(b.finishedAt)-new Date(a.finishedAt));
+const sorted = () => [...state.workouts].sort((a,b)=>recordDate(b)-recordDate(a));
 const btn = (label, action, css='', value='', disabled=false) => '<button type="button" data-action="'+action+'" data-value="'+esc(value)+'" class="'+css+'"'+(disabled?' disabled':'')+'>'+label+'</button>';
 
 function notice(message) {
@@ -131,7 +139,7 @@ function pose(name) {
   return '<svg aria-hidden="true" class="pose" viewBox="0 0 48 48" fill="none" stroke-linecap="round" stroke-linejoin="round">'+lines(equipment,'#748e80',2)+lines(limbs,'#31463a',3.4)+lines([limbs[0].slice(0,2)],'#25805a',4.8)+'<circle cx="'+head[0]+'" cy="'+head[1]+'" r="3.6" fill="#31463a"/></svg>';
 }
 function recordList(records) {
-  return records.length ? records.map(w=>btn('<strong>'+esc(w.title)+'</strong><small>'+(w.manualEntry ? new Date(w.finishedAt).toLocaleDateString('ko-KR',{dateStyle:'medium'}) : dateLabel(w.finishedAt))+' · '+w.exercises.flatMap(x=>x.sets).length+'세트</small>','record','exercise row between',w.id)).join('') : '<p class="muted">운동 기록이 없어요.</p>';
+  return records.length ? records.map(w=>btn('<strong>'+esc(w.title)+'</strong><small>'+recordDate(w).toLocaleDateString('ko-KR',{dateStyle:'medium'})+' · '+w.exercises.flatMap(x=>x.sets).length+'세트</small>','record','exercise row between',w.id)).join('') : '<p class="muted">운동 기록이 없어요.</p>';
 }
 function workoutMilestone(workouts, today) {
   const monthStart = new Date(today.getFullYear(),today.getMonth(),1);
@@ -140,7 +148,7 @@ function workoutMilestone(workouts, today) {
   const completedDays = new Set();
   const monthlyDays = new Set();
   for (const workout of workouts) {
-    const date = new Date(workout.finishedAt);
+    const date = recordDate(workout);
     if (!(date <= end)) continue;
     const key = dayKey(date);
     completedDays.add(key);
@@ -319,7 +327,7 @@ function routines() {
   return '<header class="page-heading row between"><h1>루틴</h1>'+btn('＋ 루틴 추가','routine-new','primary')+'</header>'+(state.routines.map(r=>'<section class="card"><h2>'+esc(r.title)+'</h2><p class="muted">'+(r.weekdays.map(d=>weekday[d-1]).join(' · ')||'요일 지정 없음')+'</p><div class="routine-card-footer">'+routinePreview(r.exercises)+'<div class="routine-card-buttons">'+btn('시작','start','primary',r.id)+btn('편집','routine-edit','',r.id)+btn('삭제','routine-delete','danger',r.id)+'</div></div></section>').join('')||'<p class="muted">자주 하는 운동을 루틴으로 저장해 보세요.</p>');
 }
 function recordDetail(record) {
-  const date = new Date(record.finishedAt).toLocaleDateString('ko-KR',{month:'long',day:'numeric',weekday:'short'});
+  const date = recordDate(record).toLocaleDateString('ko-KR',{month:'long',day:'numeric',weekday:'short'});
   const editing = recordDraft?.id === record.id;
   const workout = editing ? recordDraft : record;
   const metric = (label,value) => '<div class="row between"><span>'+label+'</span><strong>'+value+'</strong></div>';
@@ -341,6 +349,7 @@ function recordDetail(record) {
   return '<header class="row between">'+btn('‹ 기록','back-record','', '',editing)+'<strong>'+date+'</strong></header>'
     +'<div class="row between record-heading"><h1>운동 요약</h1>'+ (editing?btn('취소','discard-record-edit'):btn('편집','edit-record','',record.id))+'</div>'
     +'<section class="card record-summary"><strong>'+esc(record.title)+'</strong>'
+    +(editing?'<label class="row between">운동 날짜<input type="date" data-record-field="workoutDate" value="'+esc(workout.workoutDate)+'" max="'+localDate(new Date())+'"></label>':'')
     +metric('운동 시간',editing?('<span class="record-duration-fields">'+field('분','durationMinutes',workout.durationMinutes,'numeric')+field('초','durationSeconds',workout.durationSeconds,'numeric')+'</span>'):duration(recordElapsed(record)))
     +metric('운동 개수',workout.exercises.length+'개')+metric('전체 볼륨',number(vol(workout))+' kg')
     +(cardioTotal(workout)?metric('유산소 시간',number(cardioTotal(workout))+'분'):'')
@@ -359,6 +368,11 @@ async function saveRecordEdit() {
     return notice('분은 0 이상의 정수, 초는 0~59로 입력해 주세요.');
   }
   const edited = structuredClone(recordDraft);
+  const selectedDate = new Date(edited.workoutDate+'T12:00:00');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(edited.workoutDate ?? '') ||
+      !Number.isFinite(selectedDate.getTime()) || localDate(selectedDate)!==edited.workoutDate ||
+      edited.workoutDate>localDate(new Date())) return notice('오늘까지의 올바른 운동 날짜를 선택해 주세요.');
+
   for (const exercise of edited.exercises) {
     for (const entry of exercise.sets) {
       if (isCardio(exercise)) {
@@ -388,7 +402,7 @@ async function saveRecordEdit() {
   const previous = state.workouts[index];
   state.workouts[index] = edited;
   if (!await save({workouts:{put:[edited]}})) { state.workouts[index] = previous; return; }
-  day = month = new Date(edited.finishedAt);
+  day = month = recordDate(edited);
   recordDraft = null;
   window.scrollTo(0,0);
   notice('운동 기록을 수정했어요.');
@@ -400,7 +414,7 @@ function history() {
   }
   const first = new Date(month.getFullYear(),month.getMonth(),1);
   const length = new Date(month.getFullYear(),month.getMonth()+1,0).getDate();
-  const marked = new Set(state.workouts.map(w=>dayKey(w.finishedAt)));
+  const marked = new Set(state.workouts.map(w=>dayKey(recordDate(w))));
   const restDays = new Set(state.restDays);
   const isRestDay = key => restDays.has(key) && !marked.has(key);
   const today = new Date();
@@ -416,21 +430,21 @@ function history() {
     const style = selected ? 'primary' : d<today && !hasWorkout && !resting ? 'calendar-past' : '';
     const marker = hasWorkout ? '<i></i>' : resting ? '<i class="calendar-rest" aria-label="휴식일"></i>' : '';
     return btn((i+1)+marker,'day',style,i+1);
-  }).join('')+'</div></section><div class="row between record-day-heading"><h2>'+day.toLocaleDateString('ko-KR',{month:'long',day:'numeric'})+'</h2>'+dateAction+'</div>'+(isRestDay(dayKey(day))?'<p class="muted">운동 쉬는 날</p>':recordList(sorted().filter(w=>dayKey(w.finishedAt)===dayKey(day))));
+  }).join('')+'</div></section><div class="row between record-day-heading"><h2>'+day.toLocaleDateString('ko-KR',{month:'long',day:'numeric'})+'</h2>'+dateAction+'</div>'+(isRestDay(dayKey(day))?'<p class="muted">운동 쉬는 날</p>':recordList(sorted().filter(w=>dayKey(recordDate(w))===dayKey(day))));
 }
 function statistics() {
   const timeline = Array.from({length:days},(_,i)=>{const d=new Date(); d.setDate(d.getDate()-days+1+i);return d;});
   const dateKeys = new Set(timeline.map(dayKey));
-  const records = sorted().filter(w=>dateKeys.has(dayKey(w.finishedAt)));
+  const records = sorted().filter(w=>dateKeys.has(dayKey(recordDate(w))));
   const totalElapsed = records.reduce((total, workout) => total + recordElapsed(workout), 0);
   const timeSummary = '<section class="card stats-time"><h2>최근 '+days+'일 운동한 시간</h2>'
     +'<strong class="clock">'+duration(totalElapsed)+'</strong></section>';
   const names = [...new Set(records.flatMap(w=>w.exercises.filter(e=>!isCardio(e)).map(e=>e.name)))];
   const selected = names.includes(movement)?movement:names[0];
-  const trend = timeline.map(d=>{ const sets=records.filter(w=>dayKey(w.finishedAt)===dayKey(d)).flatMap(w=>w.exercises.filter(e=>!isCardio(e)&&e.name===selected).flatMap(e=>e.sets));return Math.max(0,...sets.map(s=>s.weightKg*(metric==='estimate'&&s.repetitions>1?1+s.repetitions/30:1))); });
+  const trend = timeline.map(d=>{ const sets=records.filter(w=>dayKey(recordDate(w))===dayKey(d)).flatMap(w=>w.exercises.filter(e=>!isCardio(e)&&e.name===selected).flatMap(e=>e.sets));return Math.max(0,...sets.map(s=>s.weightKg*(metric==='estimate'&&s.repetitions>1?1+s.repetitions/30:1))); });
   const cardioMinutes = records.reduce((total,w)=>total+cardioTotal(w),0);
   const bars = values => '<div class="bars">'+values.map((n,i)=>'<span title="'+esc(timeline[i].toLocaleDateString('ko-KR')+': '+number(n)+' kg')+'" style="height:'+Math.max(1,100*n/Math.max(1,...values))+'%"></span>').join('')+'</div>';
-  return '<header class="page-heading row"><h1>통계</h1></header><div class="row">'+[7,30,90].map(d=>btn('최근 '+d+'일','period',d===days?'primary':'',d)).join('')+'</div>'+timeSummary+'<section class="card"><h2>운동 볼륨</h2><p>'+number(records.reduce((a,w)=>a+vol(w),0))+' kg · '+records.length+'회</p>'+bars(timeline.map(d=>records.filter(w=>dayKey(w.finishedAt)===dayKey(d)).reduce((a,w)=>a+vol(w),0)))+'</section>'+(cardioMinutes?'<section class="card"><h2>유산소 시간</h2><p>'+number(cardioMinutes)+'분</p></section>':'')+(selected?'<section class="card"><h2>종목별 중량</h2><select aria-label="종목" id="movement">'+names.map(n=>'<option '+(n===selected?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select><div class="row section">'+btn('최고 중량','metric',metric==='weight'?'primary':'','weight')+btn('예상 1RM','metric',metric==='estimate'?'primary':'','estimate')+'</div><p>기간 최고 '+number(Math.max(...trend))+' kg</p>'+bars(trend)+'</section>':'');
+  return '<header class="page-heading row"><h1>통계</h1></header><div class="row">'+[7,30,90].map(d=>btn('최근 '+d+'일','period',d===days?'primary':'',d)).join('')+'</div>'+timeSummary+'<section class="card"><h2>운동 볼륨</h2><p>'+number(records.reduce((a,w)=>a+vol(w),0))+' kg · '+records.length+'회</p>'+bars(timeline.map(d=>records.filter(w=>dayKey(recordDate(w))===dayKey(d)).reduce((a,w)=>a+vol(w),0)))+'</section>'+(cardioMinutes?'<section class="card"><h2>유산소 시간</h2><p>'+number(cardioMinutes)+'분</p></section>':'')+(selected?'<section class="card"><h2>종목별 중량</h2><select aria-label="종목" id="movement">'+names.map(n=>'<option '+(n===selected?'selected':'')+'>'+esc(n)+'</option>').join('')+'</select><div class="row section">'+btn('최고 중량','metric',metric==='weight'?'primary':'','weight')+btn('예상 1RM','metric',metric==='estimate'?'primary':'','estimate')+'</div><p>기간 최고 '+number(Math.max(...trend))+' kg</p>'+bars(trend)+'</section>':'');
 }
 const latestRelease = releases.at(-1).id;
 const hasUnreadReleases = () => (state.seenRelease ?? 0) < latestRelease;
@@ -674,12 +688,13 @@ async function finish() {
     finishedAt = new Date(Date.parse(startedAt)+elapsedMs);
   }
   const record = {id,title,startedAt,finishedAt:finishedAt.toISOString(),elapsedMs,exercises,
+    workoutDate:localDate(manual ? finishedAt : startedAt),
     ...(manual ? {manualEntry:true} : {})};
   const draftKey = manual ? 'manualDraft' : 'draft';
   state[draftKey] = null;
   if (!await save({workouts:{put:[record]}})) { state[draftKey]=d; return; }
   state.workouts.push(record);
-  day=month=finishedAt;
+  day=month=recordDate(record);
   editor=false; tab='기록'; activeRecord=id;
   if (manual) { window.scrollTo(0,0); notice('선택한 날짜에 운동 기록을 저장했어요.'); }
 }
@@ -692,6 +707,10 @@ function download() {
 function readBackup(data) {
   const validId = id => typeof id==='string' && id.trim().length>0;
   const validDate = value => typeof value==='string' && Number.isFinite(Date.parse(value));
+  const validWorkoutDate = value => value === undefined ||
+    (typeof value==='string' && /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+      Number.isFinite(new Date(value+'T12:00:00').getTime()) && localDate(value+'T12:00:00')===value);
+
   if (data?.formatVersion!==1 || !Array.isArray(data.workouts) || !Array.isArray(data.routines)) {
     throw new Error('득근일지에서 내보낸 JSON 파일을 선택해 주세요.');
   }
@@ -700,7 +719,7 @@ function readBackup(data) {
     return items.map(record=>{
       if (!validId(record?.id) || ids.has(record.id) || typeof record.title!=='string' || !Array.isArray(record.exercises)
         || (routine ? !Array.isArray(record.weekdays) || !record.weekdays.every(day=>Number.isInteger(day)&&day>=1&&day<=7)
-          : !validDate(record.startedAt)||!validDate(record.finishedAt)
+          : !validWorkoutDate(record.workoutDate)||!validDate(record.startedAt)||!validDate(record.finishedAt)
             || (record.elapsedMs!=null && (!Number.isSafeInteger(record.elapsedMs)||record.elapsedMs<0)))) {
         throw new Error('기록 또는 루틴의 형식이 올바르지 않아요.');
       }
@@ -759,7 +778,7 @@ app.addEventListener('click', async event=>{
       recordDraft=null; tab=value; editor=false; activeRecord=null; window.scrollTo(0,0); break;
     case 'toggle-rest-day': {
       const today = dayKey(new Date());
-      if (state.workouts.some(workout=>dayKey(workout.finishedAt)===today)) return;
+      if (state.workouts.some(workout=>dayKey(recordDate(workout))===today)) return;
       const previous = state.restDays;
       state.restDays = previous.includes(today) ? previous.filter(key=>key!==today) : [...previous,today];
       if (!await save()) { state.restDays = previous; return; }
@@ -856,7 +875,7 @@ app.addEventListener('click', async event=>{
     case 'category': category=value; break;
     case 'choose': {
       const cardio = catalog['유산소'].includes(value);
-      const prior=sorted().filter(w=>!manual || dayKey(w.finishedAt)===dayKey(d.recordedAt) || Date.parse(w.finishedAt)<Date.parse(d.recordedAt)).flatMap(w=>w.exercises).find(e=>isCardio(e)===cardio && e.name.toLowerCase()===value.toLowerCase());
+      const prior=sorted().filter(w=>!manual || dayKey(recordDate(w))===dayKey(d.recordedAt) || Date.parse(w.finishedAt)<Date.parse(d.recordedAt)).flatMap(w=>w.exercises).find(e=>isCardio(e)===cardio && e.name.toLowerCase()===value.toLowerCase());
       const sets=!routine && prior ? prior.sets.map(s=>cardio ? {...set(),minutes:String(s.minutes),pace:String(s.pace ?? '')} : {...set(),weight:String(s.weightKg),reps:String(s.repetitions)}) : [set()];
       (routine||d).exercises.push({id:id(),name:value,kind:cardio?'cardio':undefined,sets});
       if(!routine) save();
@@ -960,6 +979,7 @@ app.addEventListener('click', async event=>{
       const record = state.workouts.find(w=>w.id===value);
       if (!record || activeRecord!==value) return;
       recordDraft = structuredClone(record);
+      recordDraft.workoutDate = localDate(recordDate(record));
       const totalSeconds = Math.floor(recordElapsed(record)/1000);
       recordDraft.durationMinutes = String(Math.floor(totalSeconds/60));
       recordDraft.durationSeconds = String(totalSeconds%60).padStart(2,'0');
@@ -1000,7 +1020,7 @@ app.addEventListener('click', async event=>{
       if (!record) return;
       state.workouts = previous.filter(w=>w.id!==value);
       if (!await save({workouts:{remove:[value]}})) { state.workouts = previous; return; }
-      day = month = new Date(record.finishedAt);
+      day = month = recordDate(record);
       activeRecord = null;
       window.scrollTo(0,0);
       break;
@@ -1033,7 +1053,7 @@ app.addEventListener('input', event=>{
   const input=event.target;
   const recordField = input.dataset.recordField;
   if (recordField && recordDraft) {
-    if (recordField==='memo') recordDraft.memo=input.value;
+    if (recordField==='memo' || recordField==='workoutDate') recordDraft[recordField]=input.value;
     else if (recordField==='durationMinutes' || recordField==='durationSeconds') recordDraft[recordField]=input.value;
     else {
       const [exercise,entry,key] = recordField.split(':');

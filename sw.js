@@ -1,4 +1,4 @@
-const cacheName = 'deukgeun-ilji-pwa-v66';
+const cacheName = 'deukgeun-ilji-pwa-v67';
 const shell = [
   "./",
   "./index.html",
